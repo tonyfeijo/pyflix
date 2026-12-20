@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import AutoJellyfinSync from '@/components/AutoJellyfinSync';
+import ServiceWorkerRegister from '@/components/pwa/ServiceWorkerRegister';
+import InstallPrompt from '@/components/pwa/InstallPrompt';
 import './globals.css';
 
 const inter = Inter({
@@ -9,8 +11,11 @@ const inter = Inter({
   variable: '--font-inter',
 });
 
+/** URL pública del sitio. Al tener dominio propio basta con cambiar la variable. */
+const URL_SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://pyflix-three.vercel.app';
+
 export const metadata: Metadata = {
-  metadataBase: new URL('https://pyflix-three.vercel.app'),
+  metadataBase: new URL(URL_SITIO),
   title: 'PyFlix - Tu servicio de streaming',
   description: 'Disfruta de las mejores series y películas en PyFlix. Streaming ilimitado, sin anuncios.',
   keywords: ['streaming', 'películas', 'series', 'netflix', 'entretenimiento'],
@@ -18,10 +23,17 @@ export const metadata: Metadata = {
   creator: 'PyFlix',
   publisher: 'PyFlix',
   robots: 'index, follow',
+  applicationName: 'PyFlix',
+  appleWebApp: {
+    capable: true,
+    title: 'PyFlix',
+    statusBarStyle: 'black-translucent',
+  },
+  formatDetection: { telephone: false },
   openGraph: {
     type: 'website',
     locale: 'es_ES',
-    url: 'https://pyflix.example.com',
+    url: URL_SITIO,
     siteName: 'PyFlix',
     title: 'PyFlix - Tu servicio de streaming',
     description: 'Disfruta de las mejores series y películas en PyFlix.',
@@ -53,6 +65,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({
@@ -69,6 +82,8 @@ export default function RootLayout({
       <body className="bg-netflix-black text-netflix-white min-h-screen">
         <AutoJellyfinSync />
         {children}
+        <ServiceWorkerRegister />
+        <InstallPrompt />
       </body>
     </html>
   );
