@@ -78,6 +78,8 @@ export default function RootLayout({
       <head>
         <link rel="preconnect" href="https://image.tmdb.org" />
         <link rel="dns-prefetch" href="https://image.tmdb.org" />
+        {/* Next solo emite el meta estándar; iOS antiguo necesita este. */}
+        <meta name="apple-mobile-web-app-capable" content="yes" />
       </head>
       <body className="bg-netflix-black text-netflix-white min-h-screen">
         <AutoJellyfinSync />
