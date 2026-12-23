@@ -1,6 +1,5 @@
 package com.pyflix.app;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -11,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -22,14 +22,36 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.mediarouter.app.MediaRouteButton;
+
+import com.google.android.gms.cast.CastDevice;
+import com.google.android.gms.cast.MediaInfo;
+import com.google.android.gms.cast.MediaLoadOptions;
+import com.google.android.gms.cast.MediaMetadata;
+import com.google.android.gms.cast.framework.CastButtonFactory;
+import com.google.android.gms.cast.framework.CastContext;
+import com.google.android.gms.cast.framework.CastSession;
+import com.google.android.gms.cast.framework.SessionManager;
+import com.google.android.gms.cast.framework.SessionManagerListener;
+import com.google.android.gms.cast.framework.media.RemoteMediaClient;
+import com.google.android.gms.common.images.WebImage;
+
+import org.json.JSONObject;
+
 /**
  * Contenedor nativo de PyFlix.
  *
  * Carga la web desplegada en Vercel en un WebView propio para que se comporte
  * como una app: pantalla completa, video horizontal, sin barra del navegador,
  * boton atras integrado y pantalla de error con reintento.
+ *
+ * Transmitir a la TV: el WebView no puede usar Google Cast por si solo, asi que
+ * la web llama al puente `window.PyFlixNative` y esta actividad usa el SDK
+ * nativo de Cast con el receptor por defecto (Chromecast / Google TV / Android
+ * TV). La web construye la URL HLS transcodificada por Jellyfin.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends AppCompatActivity {
 
     /** Web que abre la app. El tunel de Jellyfin se resuelve en el servidor. */
     private static final String HOME_URL = "https://pyflix-three.vercel.app/";
@@ -52,6 +74,14 @@ public class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
+    /** Google Cast. null si el movil no tiene Play Services o fallo al iniciar. */
+    private CastContext castContext;
+    private SessionManager sessionManager;
+    /** Boton de Cast invisible: solo sirve para abrir su dialogo de TVs. */
+    private MediaRouteButton castButton;
+    /** Ultimo titulo pedido por la web, a la espera de que elija TV. */
+    private String pendingCastJson;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -65,8 +95,202 @@ public class MainActivity extends Activity {
         errorText = findViewById(R.id.error_text);
 
         findViewById(R.id.retry_button).setOnClickListener(v -> retry());
+        setupCast();
         setupWebView();
+        webView.addJavascriptInterface(new CastBridge(), "PyFlixNative");
         webView.loadUrl(HOME_URL);
+    }
+
+    /** Prepara Google Cast. Si falla, la app sigue funcionando sin transmitir. */
+    private void setupCast() {
+        try {
+            castContext = CastContext.getSharedInstance(this);
+            sessionManager = castContext.getSessionManager();
+        } catch (RuntimeException error) {
+            castContext = null;
+            sessionManager = null;
+            return;
+        }
+
+        // El MediaRouteButton tiene que estar en la ventana para que
+        // showDialog() encuentre la actividad; queda invisible (1 dp, alfa 0).
+        // setUpMediaRouteButton debe ejecutarse antes de anadirlo a la vista.
+        castButton = new MediaRouteButton(this);
+        castButton.setAlpha(0f);
+        CastButtonFactory.setUpMediaRouteButton(getApplicationContext(), castButton);
+        root.addView(castButton, new FrameLayout.LayoutParams(1, 1));
+        sessionManager.addSessionManagerListener(sessionListener, CastSession.class);
+    }
+
+    /** Avisos del SDK de Cast sobre la sesion con la TV. */
+    private final SessionManagerListener<CastSession> sessionListener =
+            new SessionManagerListener<CastSession>() {
+                @Override
+                public void onSessionStarted(CastSession session, String sessionId) {
+                    onCastSessionReady(session);
+                }
+
+                @Override
+                public void onSessionResumed(CastSession session, boolean wasSuspended) {
+                    onCastSessionReady(session);
+                }
+
+                @Override
+                public void onSessionEnded(CastSession session, int error) {
+                    pendingCastJson = null;
+                    notificarWeb("disconnected", "");
+                }
+
+                @Override
+                public void onSessionStartFailed(CastSession session, int error) {
+                    pendingCastJson = null;
+                    notificarWeb("error", "");
+                }
+
+                @Override
+                public void onSessionResumeFailed(CastSession session, int error) {
+                    pendingCastJson = null;
+                    notificarWeb("error", "");
+                }
+
+                @Override
+                public void onSessionStarting(CastSession session) {
+                }
+
+                @Override
+                public void onSessionEnding(CastSession session) {
+                }
+
+                @Override
+                public void onSessionResuming(CastSession session, String sessionId) {
+                }
+
+                @Override
+                public void onSessionSuspended(CastSession session, int reason) {
+                }
+            };
+
+    /** La TV ya esta conectada: carga en ella el titulo que pidio la web. */
+    private void onCastSessionReady(CastSession session) {
+        String json = pendingCastJson;
+        if (json == null) return;
+        pendingCastJson = null;
+        loadOnCastSession(session, json);
+    }
+
+    /** Carga la URL HLS en el receptor por defecto de la TV. */
+    private void loadOnCastSession(CastSession session, String json) {
+        try {
+            JSONObject data = new JSONObject(json);
+            String url = data.getString("url");
+            String title = data.optString("title", "PyFlix");
+            String subtitle = data.optString("subtitle", "");
+            String poster = data.optString("posterUrl", "");
+            long positionMs = Math.max(0L, Math.round(data.optDouble("position", 0) * 1000.0));
+
+            RemoteMediaClient client = session.getRemoteMediaClient();
+            if (client == null) {
+                notificarWeb("error", "");
+                return;
+            }
+
+            MediaMetadata metadata = new MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE);
+            metadata.putString(MediaMetadata.KEY_TITLE, title);
+            if (!subtitle.isEmpty()) {
+                metadata.putString(MediaMetadata.KEY_SUBTITLE, subtitle);
+            }
+            if (!poster.isEmpty()) {
+                try {
+                    metadata.addImage(new WebImage(Uri.parse(poster)));
+                } catch (RuntimeException ignored) {
+                    // Poster invalido: la TV reproduce igual sin caratula.
+                }
+            }
+
+            MediaInfo mediaInfo = new MediaInfo.Builder(url)
+                    .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                    .setContentType("application/x-mpegURL")
+                    .setMetadata(metadata)
+                    .build();
+            MediaLoadOptions options = new MediaLoadOptions.Builder()
+                    .setAutoplay(true)
+                    .setPlayPosition(positionMs)
+                    .build();
+
+            final String deviceName = getCastDeviceName(session);
+            client.load(mediaInfo, options).setResultCallback(result -> {
+                if (result.getStatus().isSuccess()) {
+                    notificarWeb("connected", deviceName);
+                } else {
+                    notificarWeb("error", "");
+                }
+            });
+        } catch (Exception error) {
+            notificarWeb("error", "");
+        }
+    }
+
+    private String getCastDeviceName(CastSession session) {
+        try {
+            CastDevice device = session.getCastDevice();
+            if (device != null) {
+                String name = device.getFriendlyName();
+                if (name != null && !name.trim().isEmpty()) return name.trim();
+            }
+        } catch (RuntimeException ignored) {
+            // Sin nombre de dispositivo: se usa el generico.
+        }
+        return "TV";
+    }
+
+    /** Llama a la funcion que la web registra en window.__pyflixCastNative. */
+    private void notificarWeb(String estado, String dispositivo) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String js = "window.__pyflixCastNative && window.__pyflixCastNative("
+                    + JSONObject.quote(estado) + ","
+                    + JSONObject.quote(dispositivo == null ? "" : dispositivo) + ");";
+            webView.evaluateJavascript(js, null);
+        });
+    }
+
+    /** Puente que la web invoca como window.PyFlixNative. */
+    private final class CastBridge {
+        @JavascriptInterface
+        public void cast(String payloadJson) {
+            runOnUiThread(() -> {
+                if (sessionManager == null || castButton == null) {
+                    notificarWeb("error", "");
+                    return;
+                }
+                pendingCastJson = payloadJson;
+                CastSession current = sessionManager.getCurrentCastSession();
+                if (current != null && current.isConnected()) {
+                    onCastSessionReady(current);
+                    return;
+                }
+                // Abre el dialogo nativo con las TVs disponibles en la red.
+                if (!castButton.showDialog()) {
+                    pendingCastJson = null;
+                    notificarWeb("error", "");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopCast() {
+            runOnUiThread(() -> {
+                pendingCastJson = null;
+                if (sessionManager != null) {
+                    try {
+                        sessionManager.endCurrentSession(true);
+                    } catch (RuntimeException ignored) {
+                        // Sesion ya cerrada.
+                    }
+                }
+                notificarWeb("disconnected", "");
+            });
+        }
     }
 
     private void setupWebView() {
@@ -250,6 +474,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         exitFullscreen();
+        if (sessionManager != null) {
+            try {
+                sessionManager.removeSessionManagerListener(sessionListener, CastSession.class);
+                sessionManager.endCurrentSession(true);
+            } catch (RuntimeException ignored) {
+                // Sin sesion activa o Play Services ya desconectado.
+            }
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.loadUrl("about:blank");
