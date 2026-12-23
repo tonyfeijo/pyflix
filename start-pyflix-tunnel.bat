@@ -4,10 +4,11 @@ rem  PyFlix - arranque automatico del tunel de Cloudflare
 rem
 rem  Doble clic en este archivo. Hace todo:
 rem    1. Comprueba que Jellyfin local responde
-rem    2. Cierra tuneles anteriores
-rem    3. Abre un tunel nuevo de Cloudflare
-rem    4. Actualiza JELLYFIN_URL en Vercel y redespliega
-rem    5. Verifica que https://pyflix-three.vercel.app vuelve a funcionar
+rem    2. Abre un tunel nuevo de Cloudflare (el anterior sigue vivo)
+rem    3. Comprueba que el tunel nuevo responde
+rem    4. Guarda la URL en el repo y hace push (Vercel despliega solo)
+rem    5. Verifica que https://pyflix-three.vercel.app usa el tunel nuevo
+rem       y solo entonces cierra el tunel anterior
 rem ------------------------------------------------------------------
 
 setlocal

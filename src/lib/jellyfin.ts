@@ -1,4 +1,5 @@
 import type { Episode, MediaItem, SubtitleTrack } from '@/lib/types';
+import tunnelConfig from '@/config/tunnel.json';
 
 export interface JellyfinConfig {
   url: string;
@@ -177,10 +178,28 @@ function jellyfinEnvNamesMatching(pattern: RegExp): string[] {
 }
 
 /**
- * Busca la URL de Jellyfin. Acepta nombres alternativos, valores guardados por
- * error en el campo de la clave y, si no hay ninguno válido, la URL por defecto.
+ * URL del tunel activo, guardada en el repositorio por start-pyflix-tunnel.
+ *
+ * Tiene prioridad sobre JELLYFIN_URL: el .bat la actualiza en cada arranque y
+ * Vercel despliega solo desde GitHub, asi que no hace falta iniciar sesion en
+ * el CLI ni tocar variables de entorno.
+ */
+function findTunnelUrl(): string | undefined {
+  const value = typeof tunnelConfig?.url === 'string' ? tunnelConfig.url.trim() : '';
+  return value && isHttpUrl(value) ? value : undefined;
+}
+
+/**
+ * Busca la URL de Jellyfin. Prioridad:
+ * 1. `src/config/tunnel.json` (lo mantiene el .bat del tunel).
+ * 2. Variables de entorno (JELLYFIN_URL y nombres alternativos, tolerando
+ *    valores guardados por error en el campo de la clave).
+ * 3. URL publica por defecto.
  */
 function findConfiguredUrl(): string | undefined {
+  const fromTunnel = findTunnelUrl();
+  if (fromTunnel) return fromTunnel;
+
   const names = [
     'JELLYFIN_URL',
     ...jellyfinEnvNamesMatching(/(url|host|server)/i),
