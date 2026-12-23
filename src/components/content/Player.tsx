@@ -6,10 +6,11 @@ import {
   Play, Pause, Volume2, VolumeX, Volume1,
   SkipBack, SkipForward, Fullscreen, Minimize,
   Settings, X, ChevronDown, ChevronUp, Subtitles,
-  PictureInPicture2, RotateCcw, RotateCw, Clock
+  PictureInPicture2, RotateCcw, RotateCw, Clock, Cast
 } from 'lucide-react';
 import type { MediaItem, Episode } from '@/lib/types';
 import { cn, formatDuration } from '@/lib/utils';
+import { useTvCast } from '@/lib/use-tv-cast';
 import { saveContinueWatching, getContinueWatching, removeContinueWatching } from '@/lib/progress';
 import { saveSyncedMovies, setSyncedSignature } from '@/lib/synced-catalog';
 import { getMainCatalog } from '@/lib/mock-data';
@@ -66,6 +67,17 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
   const videoSrc = srcOverride ?? episode?.videoUrl ?? media.videoUrl;
 
   const subtitleTracks = episode?.subtitles ?? media.subtitles ?? [];
+
+  // Botón "Transmitir a la TV": AirPlay (Safari), Google Cast (Chrome) o app Android.
+  const tvCast = useTvCast({
+    videoRef,
+    videoUrl: videoSrc,
+    title: media.title,
+    subtitle: episode ? `T${episode.season}E${episode.episode} · ${episode.title}` : undefined,
+    poster: episode?.thumbnail || media.thumbnail,
+    mediaKey: `${media.id}:${episode?.id ?? ''}`,
+    reloadKey,
+  });
 
   // Guardar progreso en localStorage periódicamente
   useEffect(() => {
@@ -295,6 +307,8 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
   };
 
   const handlePlayPause = () => {
+    // Mientras se emite en la TV, el video local esta oculto y en pausa.
+    if (tvCast.casting) return;
     if (videoRef.current) {
       if (isPlaying) videoRef.current.pause();
       else videoRef.current.play();
@@ -351,6 +365,10 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!videoRef.current) return;
+      if (tvCast.casting) {
+        if (e.key === 'Escape' && isFullscreen) toggleFullscreen();
+        return;
+      }
       
       switch (e.key) {
         case ' ':
@@ -390,7 +408,7 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [volume, duration, isFullscreen, showSettings]);
+  }, [volume, duration, isFullscreen, showSettings, tvCast.casting]);
 
   const formatTime = (seconds: number) => {
     const hrs = Math.floor(seconds / 3600);
@@ -421,6 +439,8 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
           onEnded={handleEnded}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
           onError={() => setVideoError(describeVideoError(videoRef.current))}
           onClick={handlePlayPause}
           onDoubleClick={toggleFullscreen}
@@ -469,6 +489,35 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
           </div>
         )}
 
+        {/* Emitiendo en la TV (Chromecast o app Android) */}
+        {tvCast.casting && (
+          <div className="absolute inset-0 z-[5] flex flex-col items-center justify-center gap-4 bg-netflix-black px-6 text-center">
+            <Cast className="w-12 h-12 text-netflix-red" />
+            <div>
+              <p className="text-lg font-semibold text-netflix-white">Reproduciendo en la TV</p>
+              <p className="mt-1 text-sm text-netflix-lightGray">{tvCast.casting.device}</p>
+            </div>
+            {subtitleTracks.length > 0 && (
+              <p className="max-w-sm text-xs text-netflix-gray">
+                Los subtítulos no se envían a la TV.
+              </p>
+            )}
+            <button type="button" onClick={tvCast.stopCast} className="btn-secondary">
+              Dejar de transmitir
+            </button>
+          </div>
+        )}
+
+        {/* Aviso de error al transmitir */}
+        {tvCast.error && (
+          <div
+            role="alert"
+            className="absolute left-1/2 top-16 z-20 max-w-[90%] -translate-x-1/2 rounded-lg bg-netflix-card/95 px-4 py-2 text-center text-sm text-netflix-white shadow-netflix-lg"
+          >
+            {tvCast.error}
+          </div>
+        )}
+
         {/* Top Bar */}
         <AnimatePresence mode="wait">
           {showControls && (
@@ -495,9 +544,28 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
                     Temporada {episode.season} • Episodio {episode.episode}
                   </p>
                 )}
+                {tvCast.airPlayActive && (
+                  <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-netflix-red/20 px-2 py-0.5 text-[11px] font-medium text-netflix-red">
+                    <Cast className="w-3 h-3" /> Transmitiendo por AirPlay
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
+                {!tvCast.casting && tvCast.canCast && !showIntro && (
+                  <button
+                    onClick={tvCast.startCast}
+                    className={cn(
+                      'flex items-center gap-1 p-2 rounded-lg bg-netflix-card/80 backdrop-blur-sm hover:bg-netflix-cardHover transition-colors',
+                      tvCast.airPlayActive ? 'text-netflix-red' : 'text-netflix-white'
+                    )}
+                    aria-label="Transmitir a la TV"
+                    title="Transmitir a la TV"
+                  >
+                    <Cast className="w-5 h-5" />
+                    <span className="hidden md:inline text-sm font-medium">TV</span>
+                  </button>
+                )}
                 <button
                   onClick={toggleFullscreen}
                   className="p-2 rounded-lg bg-netflix-card/80 backdrop-blur-sm text-netflix-white hover:bg-netflix-cardHover transition-colors"
@@ -519,7 +587,7 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
 
         {/* Bottom Controls */}
         <AnimatePresence mode="wait">
-          {showControls && (
+          {showControls && !tvCast.casting && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -725,7 +793,7 @@ export function Player({ media, episode, onClose, onNextEpisode, onPreviousEpiso
 
         {/* Next Episode Countdown */}
         <AnimatePresence>
-          {!isPlaying && duration > 0 && currentTime >= duration - 1 && episode && onNextEpisode && (
+          {!tvCast.casting && !isPlaying && duration > 0 && currentTime >= duration - 1 && episode && onNextEpisode && (
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
