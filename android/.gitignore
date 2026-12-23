@@ -1,0 +1,10 @@
+# Proyecto Android: archivos locales y generados
+.gradle/
+build/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+.idea/
+*.iml
+captures/

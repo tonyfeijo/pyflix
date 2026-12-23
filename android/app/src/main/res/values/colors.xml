@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pyflix_black">#0B0B0B</color>
+    <color name="pyflix_red">#E50914</color>
+    <color name="pyflix_white">#FFFFFF</color>
+    <color name="pyflix_gray">#B3B3B3</color>
+    <color name="ic_launcher_background">#0B0B0B</color>
+</resources>

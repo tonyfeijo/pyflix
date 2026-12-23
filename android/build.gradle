@@ -1,0 +1,5 @@
+// Proyecto Android de PyFlix (app movil/tablet).
+// La app abre la web desplegada en Vercel dentro de un WebView propio.
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

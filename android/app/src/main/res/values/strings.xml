@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PyFlix</string>
+    <string name="error_title">No se pudo cargar</string>
+    <string name="error_network">Comprueba tu conexión a internet y vuelve a intentarlo.</string>
+    <string name="error_generic">Ha ocurrido un problema al cargar PyFlix. Vuelve a intentarlo.</string>
+    <string name="retry">Reintentar</string>
+</resources>

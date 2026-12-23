@@ -57,3 +57,6 @@ config.yml
 # estado local del tunel (cambia en cada arranque)
 tunnel-url.txt
 
+# APK de Android generado
+*.apk
+
